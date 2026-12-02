@@ -93,10 +93,19 @@ def server_handshake(conn, addr, vlog=None):
         raise OSError("not a websocket upgrade")
     accept = base64.b64encode(
         hashlib.sha1((key + GUID).encode()).digest()).decode()
+    # The real-relay shape, on purpose: Cloudflare-fronted relays answer the
+    # upgrade with ~640 bytes of 101 (Report-To/Nel/CF-RAY) - past the 512
+    # bytes one SSL_read() of the app's response stage returns, so the rest
+    # of the header sits inside OpenSSL where poll() on the raw fd cannot
+    # see it. The plain legs read it straight from the kernel (no stall to
+    # catch); the --tls legs are where the padding is the regression test:
+    # without the response-drain loop the carrier never reaches `up`.
+    pad = "x" * 520
     conn.sendall((f"HTTP/1.1 101 Switching Protocols\r\n"
                   "Upgrade: websocket\r\n"
                   "Connection: Upgrade\r\n"
-                  f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+                  f"Sec-WebSocket-Accept: {accept}\r\n"
+                  f"Server-Timing: pda;desc=\"{pad}\"\r\n\r\n").encode())
     if vlog:
         vlog("upgraded", addr)
     return rest

@@ -3282,9 +3282,19 @@ def drag(x0, y0, x1, y1, steps=12):
     column (the wheel belongs to the map). Used to bring the flow-2 code
     into view - the page cannot hold a 285 px QR above the fold with the
     doors and the state row as well, which is the QR-placement DECIDE of
-    spec-nip46-signer recorded in build-approach.md."""
+    spec-nip46-signer recorded in build-approach.md.
+
+    Client coordinates, translated to root space here exactly like click()
+    does (window_origin()): all three callers pass values from the client-
+    geometry block, and xtest takes root coordinates - without the walk the
+    drag silently lands wherever the WM put the window's neighbourhood (at
+    origin (90,122): 30 px into the nav column, nothing scrolls, the QR
+    stays cut off below the fold and decode_qr finds no code)."""
     from Xlib import display, X
     from Xlib.ext import xtest
+    window_origin()                                  # OX/OY are click()'s, current
+    x0, y0 = x0 + OX, y0 + OY
+    x1, y1 = x1 + OX, y1 + OY
     d = display.Display()
     xtest.fake_input(d, X.MotionNotify, x=x0, y=y0)
     d.sync()

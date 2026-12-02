@@ -333,22 +333,33 @@ static bool ws_req_step(nstr_t * c, bool * progressed)
     return true;
 }
 
+/* Drain the upgrade response until the header terminator lands or the
+   transport wants io - never one read per poll. With TLS, SSL_read() hands
+   back at most the caller's buffer and keeps the rest of the decrypted
+   record inside OpenSSL, where poll() on the raw fd cannot see it: a relay
+   whose 101 response exceeds one read (Cloudflare's is ~640 bytes - the
+   Report-To/Nel/CF-RAY headers) would otherwise stall this stage on an
+   empty socket until the server's next frame or the attempt deadline
+   (`no reply`). The loop is bounded: the accumulated response over
+   NSTR_RESP_MAX fails as `bad ws`, exactly as a single oversized read did. */
 static bool ws_resp_step(nstr_t * c, bool * progressed)
 {
     char buf[512];
-    int n = rd(c, buf, sizeof(buf));
-    if(n == 0) return true;
-    if(n < 0) return fail(c, io_fail_reason(c, n == -2));
-    if(c->resp_n + n > NSTR_RESP_MAX) return fail(c, "bad ws");
+    char * end = strstr(c->resp, "\r\n\r\n");   /* staged by an earlier partial, if any */
 
-    memcpy(c->resp + c->resp_n, buf, (size_t)n);
-    c->resp_n += n;
-    c->resp[c->resp_n] = 0;
-    c->last_io_ms = now_ms();
-    *progressed = true;
+    while(!end) {
+        int n = rd(c, buf, sizeof(buf));
+        if(n == 0) return true;                    /* wants io: the rest is coming */
+        if(n < 0) return fail(c, io_fail_reason(c, n == -2));
+        if(c->resp_n + n > NSTR_RESP_MAX) return fail(c, "bad ws");
 
-    char * end = strstr(c->resp, "\r\n\r\n");
-    if(!end) return true;                          /* the rest is coming */
+        memcpy(c->resp + c->resp_n, buf, (size_t)n);
+        c->resp_n += n;
+        c->resp[c->resp_n] = 0;
+        c->last_io_ms = now_ms();
+        *progressed = true;
+        end = strstr(c->resp, "\r\n\r\n");
+    }
 
     if(!ws_response_ok(c->resp, c->ws_key)) return fail(c, "bad ws");
 
