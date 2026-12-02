@@ -50,8 +50,8 @@ static secp256k1_keypair    s_kp;
 static bool s_ok = false;
 static bool s_inited = false;
 static char s_pub_hex[65] = "";
-static char s_npub[64] = "";
-static char s_nsec[64] = "";
+static char s_npub[65] = "";
+static char s_nsec[65] = "";
 
 /* ---------- small helpers ---------- */
 
@@ -180,7 +180,7 @@ static void forget(void)
 /* write the key file; only the caller swaps memory, and only if this worked */
 static bool save_sec(const uint8_t sec[32])
 {
-    char nsec[64];
+    char nsec[65];
     if(!bech32_encode("nsec", sec, 32, nsec, sizeof(nsec))) return false;
     char body[80];
     snprintf(body, sizeof(body), "%s\n", nsec);
@@ -358,7 +358,7 @@ const char * identity_pub_hex(void)
 
 /* the remote key's npub, cached by hex so a repeated read costs a strcmp */
 static char s_remote_pub[65] = "";
-static char s_remote_npub[64] = "";
+static char s_remote_npub[65] = "";
 
 const char * identity_npub(void)
 {

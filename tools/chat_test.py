@@ -220,7 +220,12 @@ def npub_to_hex(npub, hrp="npub"):
     """A ~40-line independent bech32 decoder: BIP-173 reference logic, pure
     python, an algorithm rather than a key. It is how the suite checks the
     app's [id] pub= hex against its npub= bech32 without trusting the app's
-    own C code to do both sides of the comparison."""
+    own C code to do both sides of the comparison.
+
+    Strict on purpose: it demands NIP-19's witness version 0 as the first
+    group (64-char npub1q.../nsec1q...). The pre-v0.9.4 app omitted it and
+    this decoder used to mirror that bug into a false green - an app that
+    drops the version fails here."""
     charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
     def polymod(values):
@@ -245,6 +250,9 @@ def npub_to_hex(npub, hrp="npub"):
                [ord(c) & 31 for c in h] + values) != 1:
         raise ValueError("bad checksum")
     payload, acc, bits = values[:-6], 0, 0
+    if not payload or payload[0] != 0:
+        raise ValueError("missing NIP-19 witness version 0")
+    payload = payload[1:]
     out = bytearray()
     for v in payload:
         acc = (acc << 5) | v
@@ -527,6 +535,8 @@ def test_identity():
         m = re.search(r"\[id\] pub=([0-9a-f]{64}) npub=(npub1[0-9a-z]+)", data)
         note(m is not None, "the app logged its own key as hex and npub")
         if m:
+            note(m.group(2).startswith("npub1q") and len(m.group(2)) == 64,
+                 "the npub is NIP-19: 64 chars, witness version 0 (npub1q...)")
             try:
                 note(npub_to_hex(m.group(2)) == m.group(1),
                      "the npub decodes back to exactly the logged hex")
@@ -539,7 +549,8 @@ def test_identity():
             mode = oct(os.stat(keyfile).st_mode & 0o777)
             note(mode == "0o600", f"identity.nsec is private ({mode})")
             nsec = open(keyfile).read().strip()
-            note(nsec.startswith("nsec1"), "the key file holds a bech32 nsec")
+            note(len(nsec) == 64 and nsec.startswith("nsec1q"),
+                 "the key file holds a 64-char NIP-19 nsec (witness version 0)")
             note(nsec not in data, "the nsec never reaches the log (the npub may)")
     finally:
         stop_app(app, log_h)

@@ -92,6 +92,17 @@ bool bech32_encode(const char * hrp, const uint8_t * data, size_t data_len,
     if(data_len > sizeof(groups)) return false;
     if(!convert_bits(data, data_len, 8, 5, true, groups, &glen)) return false;
 
+    /* NIP-19: the data part opens with the witness version - 0 for npub and
+       nsec - so an entity is 64 characters and always starts with npub1q/
+       nsec1q. The version is its OWN 5-bit group: folding a 0x00 byte
+       into convert_bits() would shift every key bit. (Without this, every
+       string the app printed was 63 characters and no external nostr tool
+       accepted it - found by the v0.9.4 verification pass.) */
+    if(glen + 1 > sizeof(groups)) return false;
+    memmove(groups + 1, groups, glen);
+    groups[0] = 0;
+    glen++;
+
     size_t hl = strlen(hrp);
     if(hl + 1 + glen + 6 + 1 > BECH32_MAX || hl + 1 + glen + 6 + 1 > outn)
         return false;
@@ -154,8 +165,27 @@ bool bech32_decode(const char * str, const char * hrp,
     for(size_t i = 0; i < vn && bn + 1 < sizeof(buf); i++) buf[bn++] = values[i];
     if(polymod(buf, bn) != 1u) return false;
 
-    size_t olen = outn;
-    if(!convert_bits(values, vn - 6, 5, 8, false, out, &olen)) return false;
-    *out_len = olen;
+    /* two shapes decode to a 32-byte key: NIP-19's (witness version 0 as
+       its own first 5-bit group + 52 key groups = 53 payload groups) and
+       the pre-v0.9.4 app's (key groups alone = 52). Tell them apart by
+       COUNT - the version is five bits, so a byte-level strip would only
+       "work" for keys whose top bits happen to be zero. The legacy shape
+       must keep loading: every existing identity.nsec holds it, and
+       refusing one would boot the device unsigned (the file is never
+       silently regenerated). */
+    size_t data_n = vn - 6;                       /* payload groups */
+    size_t skip;
+    if(data_n == 53 && values[0] == 0) skip = 1;  /* NIP-19: drop version */
+    else if(data_n == 52) skip = 0;                /* legacy app shape */
+    else return false;
+
+    uint8_t tmp[BECH32_MAX];
+    size_t olen = sizeof(tmp);
+    if(!convert_bits(values + skip, data_n - skip, 5, 8, false, tmp, &olen))
+        return false;
+    if(olen != 32) return false;
+    if(outn < 32) return false;
+    memcpy(out, tmp, 32);
+    *out_len = 32;
     return true;
 }

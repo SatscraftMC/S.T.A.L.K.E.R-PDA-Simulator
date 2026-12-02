@@ -289,7 +289,7 @@ static void add_row(const char * pub, const char * name, bool trusted)
     if(g_ui.group) lv_group_add_obj(g_ui.group, b);
 
     if(open) {
-        char npub[64] = "";
+        char npub[65] = "";
         if(!identity_npub_from_pub_hex(pub, npub, sizeof(npub)))
             snprintf(npub, sizeof(npub), "%s", pub);
         lv_obj_t * d = lv_label_create(row);

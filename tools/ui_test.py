@@ -2006,6 +2006,35 @@ def test_key_actions():
     finally:
         stop(p, f)
 
+    # --- both key-file shapes must load (the missing NIP-19 witness
+    # version, caught by the v0.9.4 verification pass's eyeball: every
+    # npub/nsec was 63 chars and no external nostr tool accepted it).
+    # sec = 1 is a valid key whose pubkey is the published secp256k1
+    # generator x - an anchor nothing in this repo can drift with.
+    sec1 = "00" * 31 + "01"
+    gx = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    for label, body in (
+        ("NIP-19 (witness version 0)", hex_to_npub(sec1, hrp="nsec")),
+        ("legacy pre-v0.9.4 (no version)",
+         hex_to_npub(sec1, hrp="nsec", versioned=False)),
+    ):
+        with open(keyfile, "w") as fh:
+            fh.write(body + "\n")
+        p, f, logpath = boot("keyfmt")
+        time.sleep(3.0)
+        try:
+            data = _read(logpath)
+            pubs = _pubs(logpath)
+            note(pubs and pubs[-1] == gx,
+                 f"a {label} identity.nsec loads as the right key")
+            note("[id] pub=" in data and "not a valid key" not in data,
+                 f"...with no honest-failure line ({label})")
+            m = re.search(r"\[id\] pub=[0-9a-f]{64} npub=(npub1[0-9a-z]+)", data)
+            note(m is not None and m.group(1) == hex_to_npub(gx),
+                 f"its npub is the NIP-19 encoding of that same key ({label})")
+        finally:
+            stop(p, f)
+
 
 def test_relay_row():
     print("19. the relay row: the URL the NSTR carrier dials", flush=True)
@@ -4182,9 +4211,15 @@ def wire_pair(logpath, port, secret=WIRE_SECRET):
     return bool(paste_pair(logpath, token))
 
 
-def hex_to_npub(hex64):
-    """npub for a 64-hex key - the form a signer app shows on screen, so the
-    live gate can print exactly what the user should compare against"""
+def hex_to_npub(hex64, hrp="npub", versioned=True):
+    """npub (or nsec with hrp=) for a 64-hex key - the NIP-19 form a signer
+    app shows on screen, so the live gate can print exactly what the user
+    should compare against: witness version 0 in front of the key's 5-bit
+    groups, i.e. 64 characters starting npub1q.../nsec1q... (before
+    v0.9.4 the app omitted the version - 63 chars, no external tool
+    accepted them; chat_test's decoder now pins that shape). versioned=
+    False reproduces the pre-v0.9.4 app format, for the back-compat
+    fixture only."""
     data = bytes.fromhex(hex64)
 
     def polymod(values):
@@ -4199,7 +4234,6 @@ def hex_to_npub(hex64):
         return chk
 
     charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-    hrp = "npub"
     # bech32: HRP expansion + the data + 6 zero bytes, checksummed
     expand = [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
     data5 = []
@@ -4213,6 +4247,8 @@ def hex_to_npub(hex64):
             data5.append((accv >> bits) & 31)
     if bits:
         data5.append((accv << (5 - bits)) & 31)
+    if versioned:
+        data5 = [0] + data5          # NIP-19 witness version, its own group
     polymod_list = expand + data5 + [0] * 6
     mod = polymod(polymod_list) ^ 1
     checksum = [(mod >> 5 * (5 - i)) & 31 for i in range(6)]
