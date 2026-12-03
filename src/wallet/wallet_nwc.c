@@ -59,6 +59,15 @@
 #define NWC_HIST_MAX     64
 #define NWC_STEP_MS      400      /* one pump bite, the net.c relay style */
 #define NWC_TOTAL_MS     5000     /* wall clock of one user-made operation */
+#define NWC_PAY_MS       60000    /* pay_invoice gets its own budget: the
+                                   live pass (2026-12-03, Stage D step 3)
+                                   proved a real Lightning settle misses 5 s
+                                   - the service paid anyway and the app lost
+                                   the response, the SENT face and the history
+                                   row. The spec named this exact case as the
+                                   report-after-v1 change (spec:357); applied
+                                   here so test plan 6's SEND half can verify.
+                                   One bounded stall, pay only. */
 #define NWC_REFRESH_SECS 10       /* balance refresh rate limit */
 #define NWC_LOOKUP_SECS  3        /* invoice lookup cadence */
 #define NWC_RETRY_SECS   30       /* ERROR-state retry cadence */
@@ -1037,7 +1046,11 @@ static void push_history(bool outgoing, int64_t sats, const char * memo,
 /* ---------- the request event (section 5.1) ---------- */
 
 /* the canonical array of slice A's §3 - the same shape chat builds, over
-   json.c: ["pubkey", created_at, kind, tags, content] -> sha256 -> BIP-340.
+   json.c: [0, "pubkey", created_at, kind, tags, content] -> sha256 ->
+   BIP-340. The leading 0 is NIP-01's first element (nips/01.md) and chat's
+   shape too (chat.c:423) - without it a validating relay refuses the
+   publish with "id is computed incorrectly" (found by the Phase 3 live
+   run; the fixture relay never validates ids, so no suite can catch it).
    chat_event_serialize() itself caps content at 240 bytes (chat.c:419),
    far below an encrypted NWC payload, hence this sibling. */
 static bool nwc_serialize(char * out, size_t outn, const char * pubkey_hex,
@@ -1048,7 +1061,7 @@ static bool nwc_serialize(char * out, size_t outn, const char * pubkey_hex,
     out[0] = 0;
     char ec[NWC_CONTENT_MAX + 64];
     json_escape(content, ec, sizeof(ec));
-    int w = snprintf(out, outn, "[\"%s\",%ld,%ld,%s,\"%s\"]",
+    int w = snprintf(out, outn, "[0,\"%s\",%ld,%ld,%s,\"%s\"]",
                      pubkey_hex, created_at, kind, tags_json, ec);
     if(w < 0 || (size_t)w >= outn) { out[0] = 0; return false; }
     return true;
@@ -1272,7 +1285,12 @@ static void dispatch(const char * msg)
     }
 
     if(!strcmp(verb, "EVENT")) {
-        char sub[64];
+        /* sub[65]: the subscription id IS a request event id - 64 hex +
+           NUL. A [64] truncates it to 63 and strcmp can never match, so
+           the service's (instant) answer was dropped and every live op
+           died as "the wallet did not answer" (Phase 3, attempt 2; no
+           fixture injects a response, so the suites never saw it) */
+        char sub[65];
         if(!json_arr_str(msg, 1, sub, sizeof(sub)) || strcmp(sub, s_op.sub) != 0)
             return;                                  /* not our subscription */
         char ev[4096];
@@ -1299,7 +1317,7 @@ static void dispatch(const char * msg)
         /* the relay closed the subscription before an answer arrived: the
            wait rules treat that as silence, so the timeout reports honestly
            instead of inventing another failure word (decided at build) */
-        char sub[64];
+        char sub[65];                 /* 64 hex + NUL, as in the EVENT arm */
         if(json_arr_str(msg, 1, sub, sizeof(sub)) && strcmp(sub, s_op.sub) == 0)
             NDBG("[wallet] nwc subscription closed by the relay\n");
         return;
@@ -1330,12 +1348,15 @@ static void op_step(int budget)
         s_op.ph = PH_SEND;
 
     if(s_op.ph == PH_SEND) {
-        /* REQ first (the answer is matched against its id), then EVENT */
+        /* REQ first (the answer is matched against its id), then EVENT.
+           The filter asks for the wallet's RESPONSE kind (23195) - the
+           request kind here would never match what the service sends back
+           (found by the Phase 3 live run; no fixture injects a 23195) */
         char req[512];
         int n = snprintf(req, sizeof(req),
                          "[\"REQ\",\"%s\",{\"authors\":[\"%s\"],"
                          "\"kinds\":[%d],\"#e\":[\"%s\"],\"limit\":1}]",
-                         s_op.sub, s_conn.wallet_pub, NWC_KIND_REQUEST,
+                         s_op.sub, s_conn.wallet_pub, NWC_KIND_RESPONSE,
                          s_op.req_id);
         if(n < 0 || (size_t)n >= sizeof(req) || !nstr_send(s_op.h, req)) {
             fail_op(true, "%s", "the wallet did not answer");
@@ -1402,7 +1423,10 @@ static bool start_op(nwc_op_kind_t kind, const char * method,
     }
 
     s_op.ph = PH_CONNECT;
-    s_op.deadline = time(NULL) + (NWC_TOTAL_MS + 999) / 1000;
+    {
+        long budget_ms = (kind == NWC_OP_PAY) ? NWC_PAY_MS : NWC_TOTAL_MS;
+        s_op.deadline = time(NULL) + (budget_ms + 999) / 1000;
+    }
     NDBG("[wallet] nwc op %s -> %s\n", method, s_conn.relay);
     return true;
 }
@@ -1508,8 +1532,12 @@ static bool finish_op(char * err, size_t err_n)
             int64_t sats = have_amount ? amount_msat / 1000 : s_inv.sats;
             time_t when = have_settled ? (time_t)settled_at : time(NULL);
             push_history(false, sats, s_inv.memo, when, true);
-            s_balance += sats;
-            if(s_balance < 0) s_balance = 0;
+            /* no balance credit here: a fetch may already include this
+               payment (paid-while-closed opens with the settled balance,
+               2026-12-03 step 4 - the credit then invented 795+500 on top
+               of a fetched 795 until the next refresh) and spec:753 allows
+               only fetched numbers. s_balance_wanted schedules the honest
+               fetch; the panel carries the exact sats meanwhile. */
             s_balance_wanted = true;
             s_inv.state = WALLET_INVOICE_PAID;
             s_inv_rowed = true;

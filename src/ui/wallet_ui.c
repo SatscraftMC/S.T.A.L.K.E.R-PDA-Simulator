@@ -54,11 +54,7 @@
 #define AM_W          140
 #define AM_LBL_Y      42
 #define AM_VAL_Y      58
-#define STEP_Y        54
-#define STEP_X0       180
-#define STEP_W        64
-#define STEP_H        26
-#define STEP_GAP      8
+#define AM_H          28
 #define MEM_LBL_Y     90
 #define MEM_X         24
 #define MEM_Y         106
@@ -167,7 +163,8 @@ typedef struct {
     lv_group_t * group;       /* the keypad group: Pi buttons, no touch */
 
     /* the REQUEST screen - all NULL while another screen is up */
-    lv_obj_t * amount_lbl;
+    lv_obj_t * amount;        /* the amount field (typing replaced the
+                                 label + -10/-1/+1/+10 keypad, user call) */
     lv_obj_t * memo;
     lv_obj_t * frame;
     lv_obj_t * qr;            /* the canvas the QR pixels live in */
@@ -420,7 +417,7 @@ static void on_open_send(lv_event_t * e);
 static void on_open_history(lv_event_t * e);
 static void on_back(lv_event_t * e);
 static void on_new_request(lv_event_t * e);
-static void on_step(lv_event_t * e);
+static void on_amount_ready(lv_event_t * e);
 static void on_memo(lv_event_t * e);
 static void on_pay_memo(lv_event_t * e);
 static void on_check(lv_event_t * e);
@@ -653,13 +650,34 @@ static void build_error(lv_obj_t * p)
 
 /* ---------- REQUEST ---------- */
 
+/* the amount lives in a field now: this puts the canonical digits back
+   (clamped, no grouping - the field must stay parseable) */
 static void update_amount_label(void)
 {
-    if(!g_wui.amount_lbl) return;
-    char num[32], buf[48];
-    format_sats(s_amount, num, sizeof(num));
-    snprintf(buf, sizeof(buf), "%s %s", num, tr(TR_WALLET_SATS));
-    lv_label_set_text(g_wui.amount_lbl, buf);
+    if(!g_wui.amount) return;
+    char num[32];
+    snprintf(num, sizeof(num), "%lld", (long long)s_amount);
+    lv_textarea_set_text(g_wui.amount, num);
+}
+
+/* pull the field back into s_amount at every commit point (Enter, the NEW
+   button, a memo edit), clamping honestly and leaving the field on the
+   value that stands when the text is not a usable amount */
+static void read_amount_field(void)
+{
+    if(!g_wui.amount) return;
+    const char * txt = lv_textarea_get_text(g_wui.amount);
+    long long v = 0;
+    bool ok = false;
+    for(const char * c = txt ? txt : ""; *c; c++) {
+        if(*c < '0' || *c > '9') { v = -1; break; }
+        ok = true;
+        if(v <= (long long)AMOUNT_MAX / 10) v = v * 10 + (*c - '0');
+        else { v = AMOUNT_MAX; break; }
+    }
+    if(ok && v >= AMOUNT_MIN && v <= AMOUNT_MAX)
+        s_amount = v;
+    update_amount_label();       /* whatever happened, the field ends canonical */
 }
 
 /* ask the backend for an invoice of what is on the screen right now */
@@ -835,6 +853,7 @@ static void wallet_tick(lv_timer_t * t)
 static void regenerate(void)
 {
     if(s_screen != SCREEN_REQUEST) return;
+    read_amount_field();          /* every path here honours the typed amount */
     make_invoice_now();
     show_invoice();
 }
@@ -863,15 +882,11 @@ static void on_new_request(lv_event_t * e)
     regenerate();
 }
 
-static void on_step(lv_event_t * e)
+/* Enter in the amount field = commit: take what is typed and make the
+   invoice (the old keypad's -10/-1/+1/+10 step, as a field) */
+static void on_amount_ready(lv_event_t * e)
 {
-    int64_t delta = (int64_t)(lv_intptr_t)lv_event_get_user_data(e);
-    int64_t v = s_amount + delta;
-    if(v < AMOUNT_MIN) v = AMOUNT_MIN;
-    if(v > AMOUNT_MAX) v = AMOUNT_MAX;
-    if(v == s_amount) return;
-    s_amount = v;
-    update_amount_label();
+    LV_UNUSED(e);
     regenerate();
 }
 
@@ -1040,20 +1055,16 @@ static void build_request(lv_obj_t * p)
 {
     build_sub_title(p, TR_WALLET_REQUEST, true);
 
-    /* --- the amount and the keypad that moves it --- */
+    /* --- the amount: type it in (was a label + -10/-1/+1/+10 keypad) --- */
     line(p, tr(TR_WALLET_AMOUNT), AM_X, AM_LBL_Y, AM_W,
          &pda_font_mono_10, PDA_MSG_SYS);
-    g_wui.amount_lbl = line(p, "", AM_X, AM_VAL_Y, AM_W,
-                            &pda_font_mono_16, PDA_MSG_TEXT);
-    update_amount_label();
-
-    static const char * step_txt[4] = { "-10", "-1", "+1", "+10" };
-    static const int step_delta[4] = { -10, -1, 1, 10 };
-    for(int i = 0; i < 4; i++) {
-        live_button(p, step_txt[i], STEP_X0 + i * (STEP_W + STEP_GAP), STEP_Y,
-                    STEP_W, STEP_H, on_step,
-                    (void *)(lv_intptr_t)step_delta[i], g_wui.group);
-    }
+    char am_num[32];
+    snprintf(am_num, sizeof(am_num), "%lld", (long long)s_amount);
+    g_wui.amount = field(p, AM_X, AM_VAL_Y, AM_W, AM_H, &pda_font_mono_14,
+                         true, am_num, 12);
+    /* wired after the initial text is set (memo's rule): Enter commits and
+       rebuilds the invoice; regenerating reads the field first anyway */
+    lv_obj_add_event_cb(g_wui.amount, on_amount_ready, LV_EVENT_READY, NULL);
 
     /* --- what it is for --- */
     line(p, tr(TR_WALLET_MEMO), MEM_X, MEM_LBL_Y, MEM_W,
@@ -1411,7 +1422,7 @@ static void content_clear(void)
         free(g_wui.qr_px);
         g_wui.qr_px = NULL;
     }
-    g_wui.amount_lbl = NULL;
+    g_wui.amount = NULL;
     g_wui.memo = NULL;
     g_wui.frame = NULL;
     g_wui.qr = NULL;

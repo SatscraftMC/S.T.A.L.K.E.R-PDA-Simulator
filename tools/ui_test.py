@@ -1290,10 +1290,10 @@ def test_wallet():
     note(app_alive(p, logpath), "the app is alive with an unknown backend")
     stop(p, f)
 
-    # ---- REQUEST: the QR code, the amount keypad, the settle ----
+    # ---- REQUEST: the QR code, the amount field, the settle ----
     # app coordinates: the panel sits under the 34px tab row
     REQUEST_BTN = (142, 390)
-    STEP_MINUS10 = (212, 101)
+    AMOUNT_FIELD = (94, 106)          # the amount box (was the -10 keypad)
     MEMO_FIELD = (200, 154)
     NEW_REQUEST = (438, 289)
     BACK_BTN = (730, 49)
@@ -1318,14 +1318,20 @@ def test_wallet():
         note(qr1 is not None and inv1 is not None and qr1 == inv1,
              "the QR on the screen decodes back to the invoice the wallet made")
 
-        # the amount keypad: -10 sats, a new invoice, a new code
-        click_once(*STEP_MINUS10)
+        # the amount field: clear it, type a new amount, Enter commits and
+        # the invoice + QR follow (the old keypad's step, as a field)
+        click_once(*AMOUNT_FIELD)
+        time.sleep(0.4)
+        press_key("End")
+        press_key("BackSpace", 6)
+        type_text("490")
+        press_enter()
         time.sleep(1.0)
         path = shot("wallet_step")
         inv2 = last_invoice(logpath)
         qr2 = decode_qr(path)
         note(qr2 is not None and qr2 == inv2 and qr2 != inv1,
-             "the amount keypad makes a new invoice and a new QR code")
+             "the amount field makes a new invoice and a new QR code")
 
         lit_before = qr_bright(path)
         note(lit_before > 5000, f"the QR code fills the frame ({lit_before} white pixels)")
@@ -2731,12 +2737,13 @@ def test_nwc():
 
 def test_nwc_live():
     """26. the live check against the user's own wallet service
-    (spec-nip47-wallet test plan 5, 6 and 10) - NEEDS .keys. Always
+    (spec-nip47-wallet test plan 4, 5, 6 and 10) - NEEDS .keys. Always
     registered, gated on PDA_NWC_LIVE=1: unset means an explicit skip line,
     set with no credential means a loud failure (a missing credential must
     never read as a green run). The app itself never reads .keys - this
     harness writes the URI into the isolated config dir, exactly where a
-    paste would put it."""
+    paste would put it. Plan 4's secret hygiene runs here too: it is a rule
+    about *every* run, and this is the run that carries a real secret."""
     print("26. live NWC against the real connection", flush=True)
 
     if os.environ.get("PDA_NWC_LIVE") != "1":
@@ -2768,7 +2775,9 @@ def test_nwc_live():
     env = {"PDA_PREFS": prefs, "PDA_START_TAB": "5", "PDA_DEBUG": "1",
            "PDA_DEBUG_FIELD": "1", "PDA_BIT_SCAN": "off",
            "PDA_WALLET_BACKEND": "nwc"}
+    logs = []
     p, f, logpath = start(env, "nwc_live")
+    logs.append(logpath)
     try:
         # READY means the first fetch landed (spec section 6)
         data = wait_for_log(logpath, r"\[wallet\] nwc balance: ", 45)
@@ -2811,6 +2820,7 @@ def test_nwc_live():
             # the row must survive a restart (plan 6's resume half)
             stop(p, f)
             p, f, logpath = start(env, "nwc_live2")
+            logs.append(logpath)
             data = wait_for_log(logpath, r"\[wallet\] nwc balance: ", 45)
             rows = [ln for ln in open(os.path.join(cfg, "wallet.nwc.state"))
                     if ln.startswith("history = ")]
@@ -2828,6 +2838,27 @@ def test_nwc_live():
         note(app_alive(p, logpath), "the app is alive on the live connection")
     finally:
         stop(p, f)
+        # ---- plan 4's secret hygiene, over this run's own logs, on the way
+        # out whatever happened above. The fixture group has always asserted
+        # it; this is the group that carries a real credential, which is
+        # exactly where the rule earns its keep ----
+        sec = re.search(r"[?&]secret=([0-9a-fA-F]{64})", uri)
+        secret = sec.group(1).lower() if sec else ""
+        note(bool(secret),
+             "the credential carries a 64-hex secret to check against")
+        leaked = []
+        for lp in logs:
+            data = _read(lp).lower()
+            base = os.path.basename(lp)
+            if secret and secret in data:
+                leaked.append(base + " (secret)")
+            if uri.lower() in data:
+                leaked.append(base + " (uri)")
+            if cfg.lower() in data:
+                leaked.append(base + " (config dir)")
+        note(not leaked,
+             "the secret, the URI and the config dir appear in no log "
+             f"({leaked or 'clean'})")
 
 
 def test_docs():
