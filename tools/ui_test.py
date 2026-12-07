@@ -4731,6 +4731,10 @@ def test_nip46_live():
     p = f = pb = pbfh = None
     try:
         p, f, logpath = start(env, "nip46_live")
+        for _ in range(50):          # start() can return before the init
+            if os.path.exists(nsec):  # write lands; a b"" capture here would
+                break                 # make the byte-identical check fail
+            time.sleep(0.1)           # against an untouched file
         nsec_before = open(nsec, "rb").read() if os.path.exists(nsec) else b""
 
         if mode == "1":
@@ -4766,6 +4770,7 @@ def test_nip46_live():
              "PDA_NSTR_RELAY": relay, "PDA_DEBUG": "1",
              "PDA_BIT_SCAN": "off"}, "nip46_live_b")
         wait_for_log(blog, r"\[nstr\] up", 30)
+        target_pid(p.pid)            # every click from here on is instance A's
 
         note(click(120 + 1 * 80, 22) is None and
              wait_for_log(logpath, r"\[field\] chat: input", 15),
@@ -4784,7 +4789,15 @@ def test_nip46_live():
             note("kept locally, not sent (" not in _read(logpath),
                  "and the message was not withheld")
 
-        # unpair: the local identity comes straight back
+        # unpair: the local identity comes straight back. The compose row put
+        # us on the Messages tab - Other -> Settings section -> User page,
+        # the same walk test_hard_use takes, or the buttons are stale pixels
+        # on the wrong page and the clicks land on nothing.
+        click(120 + 6 * 80, 22)                # the Other tab
+        time.sleep(0.4)
+        click(NAV_X, NAV_Y0 + NAV_PITCH * 0)   # the Settings section
+        time.sleep(0.3)
+        click(SUB_X, SUB_Y0 + SUB_PITCH * 5)   # the User page
         wait_for_log(logpath, r"\[nip46\] pair button", 15)
         ub = nip46_boxes(logpath).get("unpair button")
         if ub:

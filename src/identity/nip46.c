@@ -61,6 +61,16 @@
                                       a tap on the phone). 8000 keeps the one
                                       bounded stall and the withhold
                                       semantics; actuals are logged per op. */
+#define NIP46_CONNECT_GRACE_MS 45000 /* a `req_id` error held while `connect`
+                                      is still pending buys this long past
+                                      the error for the signer's human to
+                                      approve - Amber posts the connect
+                                      approval and *immediately* refuses the
+                                      get_public_key that raced behind it
+                                      (live 2026-12-04); on the ack the
+                                      request is reissued, at the edge the
+                                      held text is the failure. First pair
+                                      only: repeat connects auto-ack. */
 #define NIP46_KIND         24133
 #define NIP46_KIND_OLD     24134    /* older signers answer here */
 #define NIP46_SUB          "nip46"
@@ -1246,6 +1256,9 @@ typedef struct {
     char conn_ev[65], req_ev[65], sw_ev[65];   /* the published event ids */
     char conn_id[17], req_id[17], sw_id[17];   /* the inner request ids */
     bool have_conn, have_req, have_sw;
+    bool conn_done;                     /* connect's answer landed (ack) */
+    char req_err[224];                  /* held: refused while connect pends */
+    char req_method[32], req_params[640];   /* to reissue the held request */
     bool req_is_pub;                        /* the answer is a user-pubkey */
     bool done, ok;
     char err[224];
@@ -1496,7 +1509,36 @@ static void accept_op_event(link_t * L, const char * ev)
         NDBG("[nip46] the signer wants an auth challenge\n");
         return;
     }
-    if(has_err) { fail_link(L, "%s", errmsg); return; }
+    if(has_err) {
+        /* switch_relays is fire-and-forget: its verdict is never the
+           operation's (spec's phases rule) - a signer that refuses it (Amber
+           answers `no permission` for any method from a not-yet-approved
+           client) gets a log line, nothing more. */
+        if(m_sw) {
+            NDBG("[nip46] switch_relays error (verdict unchanged): %s\n",
+                 errmsg);
+            return;
+        }
+        /* A refusal for the request while connect still pends is the signer
+           answering before its human did (Amber: connect approval posted,
+           get_public_key refused 20 ms behind it - live 2026-12-04). Hold
+           it: if connect acks, the request is reissued against the
+           connection the approval just created; if nobody answers, the
+           deadline fails with this same text. */
+        if(m_req && L->have_conn && !L->conn_done) {
+            if(!L->req_err[0]) {
+                snprintf(L->req_err, sizeof L->req_err, "%s", errmsg);
+                time_t want = time(NULL) + NIP46_CONNECT_GRACE_MS / 1000;
+                if(L->deadline < want) L->deadline = want;
+            }
+            NDBG("[nip46] held a request error while connect pends: %s\n",
+                 errmsg);
+            return;
+        }
+        NDBG("[nip46] signer error (%s): %s\n",
+             m_conn ? "connect" : "request", errmsg);
+        fail_link(L, "%s", errmsg); return;
+    }
     if(!has_res) {
         fail_link(L, "%s", "signer sent something this build cannot read");
         return;
@@ -1507,7 +1549,25 @@ static void accept_op_event(link_t * L, const char * ev)
             fail_link(L, "%s", "signer rejected the session");
             return;
         }
-        NDBG("[nip46] connect answered\n");
+        L->conn_done = true;
+        if(L->req_err[0]) {
+            /* the approval the connect answer just came from created the
+               connection - reissue the held request under a fresh id (a
+               fresh random inner id, so a new event id even in the same
+               second) and let the pump send it again */
+            char why2[224];
+            if(!stage_event(L->out[2], sizeof L->out[2], L->req_method,
+                            L->req_params, s_sess.signer, L->req_ev,
+                            L->req_id, why2, sizeof why2)) {
+                fail_link(L, "%s", why2);
+                return;
+            }
+            L->req_err[0] = 0;
+            L->out_i = 2;       /* resend the request; switch_relays follows
+                                   (its duplicate is a relay no-op) */
+            NDBG("[nip46] connect answered - held request reissued\n");
+        }
+        else NDBG("[nip46] connect answered\n");
         return;
     }
 
@@ -1617,6 +1677,8 @@ static bool op_begin(op_t kind, const char * sign_json, char * why, size_t whyn)
     }
     s_op.have_req = true;
     s_op.req_is_pub = (kind != OP_SIGN);
+    snprintf(s_op.req_method, sizeof s_op.req_method, "%s", method);
+    snprintf(s_op.req_params, sizeof s_op.req_params, "%s", params);
 
     /* 3 - switch_relays, fire and forget: a build failure just drops it */
     {
@@ -1667,7 +1729,8 @@ static void op_step(int budget)
     }
 
     if(time(NULL) >= s_op.deadline) {
-        if(s_op.out_i < 3) fail_link(&s_op, "%s", "signer did not answer");
+        if(s_op.req_err[0]) fail_link(&s_op, "%s", s_op.req_err);
+        else if(s_op.out_i < 3) fail_link(&s_op, "%s", "signer did not answer");
         else {
             if(s_op.out_i < s_op.n_out)
                 NDBG("[nip46] dropped switch_relays on the deadline\n");
