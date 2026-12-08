@@ -14,10 +14,18 @@
 #       - node.native_api.enabled: true  (the app's door into the daemon;
 #         experimental and OFF by default upstream)
 #       - leaf only, UDP 0.0.0.0:2121, no tun
+#       - Nostr rendezvous (tier 2): node.rendezvous.nostr.enabled +
+#         transports.udp.advertise_on_nostr with public: false -> the node
+#         publishes a udp:nat advert (NO ip in it) to the default relays, so
+#         a configured peer can reach it by npub alone across NATs
 #       - static peer: the public test mesh, test-us01.fips.network:2121
+#         (static DNS only - nothing to resolve for a stable server)
 #       - cross-peer with the dev daemon (127.0.0.1:2133) when
-#         ~/.config/fips/fips.pub exists - that is what lets a host-side
-#         PDA instance and an IDE-side PDA instance talk to each other
+#         ~/.config/fips/fips.pub exists - static LAN addr first, then a
+#         "nat" hole-punch address, then via_nostr advert endpoints; that is
+#         what lets a host-side PDA instance and an IDE-side PDA instance
+#         talk to each other, and what will let a laptop on another network
+#         find this machine by npub
 #   * adds the invoking user to the `fips` group (the sockets are
 #     root:fips 0770 - without the group the app gets "daemon busy")
 #   * restarts fips.service and waits for /run/fips/api.sock
@@ -69,6 +77,9 @@ if [[ -n "$DEV_HOME" && -f "$DEV_HOME/.config/fips/fips.pub" ]]; then
     addresses:
       - transport: udp
         addr: \"127.0.0.1:2133\"
+      - transport: udp
+        addr: \"nat\"
+    via_nostr: true
     connect_policy: auto_connect"
 fi
 
@@ -87,6 +98,10 @@ node:
   leaf_only: true
   native_api:
     enabled: true             # the PDA app's door (upstream: experimental, off)
+  rendezvous:
+    nostr:
+      enabled: true           # tier 2: resolve configured peers + publish advert
+      # policy defaults to configured_only; advertise defaults to true
 dns:
   enabled: true               # stock: <npub>.fips on ::1:5354 (fips-dns.service)
 tun:
@@ -94,9 +109,11 @@ tun:
 transports:
   udp:
     bind_addr: "0.0.0.0:2121"
+    advertise_on_nostr: true  # publish our endpoint for via_nostr peers
+    public: false             # behind home NAT -> advertises udp:nat (no IP in the advert)
 peers:
   - npub: "npub1qmc3cvfz0yu2hx96nq3gp55zdan2qclealn7xshgr448d3nh6lks7zel98"
-    alias: "test-us01"        # the public test mesh
+    alias: "test-us01"        # the public test mesh (stable DNS; nothing to resolve)
     addresses:
       - transport: udp
         addr: "test-us01.fips.network:2121"
