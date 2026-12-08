@@ -523,6 +523,13 @@ static void on_sub_click(lv_event_t * e)
     int i = (int)(lv_intptr_t)lv_event_get_user_data(e);
     sh->sub_on[i] = !sh->sub_on[i];   /* and the layer comes with it */
     apply_layers(sh);
+    /* the traders are drawn into the map canvas (draw_poi_layer), not as
+       LVGL objects - without this the toggle only showed on the next GPS
+       tick's map_update (~1 s later), which the suite's fast screenshot
+       raced (found 2026-12-07: the traders check read the pre-toggle
+       frame). The marker layers repaint through apply_layers; this makes
+       the canvas layers instant too. */
+    map_update(sh);
     /* the card belongs to the traders: it goes when they do */
     if(i == 2 && sh->poi_card) lv_obj_set_hidden(sh->poi_card, true);
     /* and the route is the Waypoints layer */

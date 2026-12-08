@@ -85,12 +85,53 @@ def window_origin():
 def focus_window():
     """raise the app's window, then read where it landed"""
     subprocess.run(["wmctrl", "-a", "PDA // Simulator"], capture_output=True)
+    # pin it above the other windows: this desktop's maximized VSCodium
+    # re-activates and covers it within ~0.3 s (focus war, 2026-12-07), and
+    # pointer events go to the topmost window at their coordinates - the
+    # same pin tools/ui_test.py's focus_window() carries.
+    subprocess.run(["wmctrl", "-r", "PDA // Simulator", "-b", "add,above"],
+                   capture_output=True)
     time.sleep(0.5)
     window_origin()
 
 
 def capture(path):
     """grab the app's window and crop the decoration away"""
+    # the window's own pixels first: gnome-screenshot -w grabs whatever
+    # window is ACTIVE, and VSCodium re-activates itself every few seconds
+    # (focus war, 2026-12-07) - the fix tools/ui_test.py's shot() carries.
+    try:
+        from Xlib import display, X
+        from PIL import Image
+        d = display.Display()
+        try:
+            root = d.screen().root
+            cl = root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"),
+                                        X.AnyPropertyType)
+            target = None
+            for wid in (cl.value if cl else []):
+                w = d.create_resource_object("window", wid)
+                nm = w.get_full_property(d.intern_atom("_NET_WM_NAME"),
+                                         X.AnyPropertyType)
+                if nm and b"Simulator" in nm.value:
+                    target = w
+                    break
+            if target is not None:
+                g = target.get_geometry()
+                img = target.get_image(0, 0, g.width, g.height, X.ZPixmap,
+                                       0xffffffff)
+                im = Image.frombytes("RGB", (g.width, g.height),
+                                     bytes(img.data), "raw", "BGRX")
+                ext = im.getextrema()     # uniform = an unpainted buffer
+                if any(lo != hi for lo, hi in ext):
+                    im.save(path)
+                    print(f"  {os.path.relpath(path, ROOT)}  "
+                          f"{im.size[0]}x{im.size[1]}")
+                    return path
+        finally:
+            d.close()
+    except Exception:
+        pass                               # fall back below
     focus_window()
     tmp = "/tmp/opencode/shot_tmp.png"
     subprocess.run(["gnome-screenshot", "-w", "-f", tmp], capture_output=True)

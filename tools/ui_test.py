@@ -337,6 +337,14 @@ def focus_window():
 
     if wid:
         subprocess.run(["wmctrl", "-i", "-a", wid], capture_output=True)
+        # pin the PDA in the ABOVE stacking layer: this desktop's maximized
+        # VSCodium re-activates and covers it within ~0.3 s (the focus war
+        # found 2026-12-07), and pointer events go to the topmost window at
+        # their coordinates - without the pin, clicks and the focused-window
+        # screenshot land on whatever won the war (the wallpaper slideshow
+        # made those failures look random).
+        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above"],
+                       capture_output=True)
     else:
         subprocess.run(["wmctrl", "-a", "PDA // Simulator"], capture_output=True)
     time.sleep(0.4)
@@ -383,13 +391,50 @@ def window_origin():
 
 
 def shot(name):
-    focus_window()
     path = f"{SHOTS}_{name}.png"
-    # Delete before capturing: gnome-screenshot fails now and then, and a
-    # file left over from the run before is a perfectly good picture of
-    # the wrong app - the hardest kind of test bug to see, because every
-    # check that reads it gets an answer, just not this run's. With the
-    # old file gone, a failed capture is loud instead of stale.
+    # Delete before capturing: a capture that fails - or grabs the wrong
+    # window - must be loud, never a stale file from the run before: every
+    # check that reads a leftover gets an answer, just not this run's.
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    # Capture the PDA window's own pixels over X. gnome-screenshot -w grabs
+    # whatever window is ACTIVE, and on this desktop VSCodium re-activates
+    # itself every few seconds (found 2026-12-07: the focus war made the
+    # focused-window capture intermittently return the desktop wallpaper,
+    # so pixel checks passed or failed with the wallpaper slideshow while
+    # the app was fine). Reading the window directly is immune to that.
+    try:
+        from Xlib import display, X
+        from PIL import Image
+        d = display.Display()
+        try:
+            w = find_pda_window(d)
+            if w is not None:
+                g = w.get_geometry()
+                img = w.get_image(0, 0, g.width, g.height, X.ZPixmap,
+                                  0xffffffff)
+                client = Image.frombytes("RGB", (g.width, g.height),
+                                         bytes(img.data), "raw", "BGRX")
+                # a uniform frame means we read an unpainted buffer (a GL
+                # window read through X) - not a picture of the UI; fall
+                # back rather than hand every check a black answer
+                ext = client.getextrema()
+                if any(lo != hi for lo, hi in ext):
+                    # pad to the frame convention every pixel helper assumes
+                    # (SHOT_DX/SHOT_DY: 1 px border left, 32 px title on top)
+                    canvas = Image.new("RGB",
+                                       (g.width + SHOT_DX + 1,
+                                        g.height + SHOT_DY + 1), (0, 0, 0))
+                    canvas.paste(client, (SHOT_DX, SHOT_DY))
+                    canvas.save(path)
+                    return path
+        finally:
+            d.close()
+    except Exception:
+        pass                                   # fall back below
+    focus_window()
     for attempt in range(3):
         try:
             os.unlink(path)
@@ -477,6 +522,24 @@ def click_once(x, y):
     time.sleep(0.4)
 
 
+def _reclaim_focus(d, pda):
+    """keys go to whichever window holds the X input focus, and this
+    desktop's maximized VSCodium steals that focus back within ~0.3 s (the
+    focus war found 2026-12-07) - raise the PDA again before a keystroke,
+    or the tail of a typed URL lands in the editor behind it. A window we
+    cannot identify is not worth fighting the WM over."""
+    if pda is None:
+        return
+    try:
+        foc = d.get_input_focus().focus
+        if getattr(foc, "id", None) != pda.id:
+            subprocess.run(["wmctrl", "-i", "%#x" % pda.id],
+                           capture_output=True)
+            time.sleep(0.08)
+    except Exception:
+        pass
+
+
 def type_text(s):
     """type a string with XTEST key events (shift for the capitals)"""
     from Xlib import display, X
@@ -492,7 +555,9 @@ def type_text(s):
              "'": "apostrophe", '"': "quotedbl", "&": "ampersand"}
     d = display.Display()
     shift = d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
+    pda = find_pda_window(d)
     for ch in s:
+        _reclaim_focus(d, pda)
         ks = XK.string_to_keysym(ch) or XK.string_to_keysym(NAMES.get(ch, ""))
         if not ks:
             continue
@@ -518,6 +583,7 @@ def press_enter():
     from Xlib import display, X
     from Xlib.ext import xtest
     d = display.Display()
+    _reclaim_focus(d, find_pda_window(d))
     code = d.keysym_to_keycode(0xFF0D)
     xtest.fake_input(d, X.KeyPress, code)
     d.sync()
