@@ -1,6 +1,6 @@
 # S.T.A.L.K.E.R PDA Simulator
 
-**v0.10.0-alpha**
+**v0.10.1-alpha**
 
 A handheld communicator in the spirit of the STALKER PDA: an offline map, a group chat that works over the local mesh, the FIPS mesh and the internet, contacts and a Lightning wallet.
 
@@ -110,7 +110,7 @@ The UI is **LVGL v9** (C) in an 800x480 window. This repository is the **desktop
 |---------|-----------|--------------|
 | **BIT** | UDP broadcast port 2425 (bitchat channel `#mesh`) | LAN/WiFi; WiFi = radio. No Bluetooth in simulator; real bitchat node via `PDA_BITCHAT_SOCK` bridge |
 | **NSTR** | Nostr relay: WebSocket + TLS (`src/nstr/`) | A relay URL — `PDA_NSTR_RELAY=wss://relay.example.com` or the Connections → Info row; any NIP-01 relay works (`tools/nstr_relay.py` is the local test one) |
-| **FIPS** | `fips` daemon native API (`/run/fips/api.sock`) | Daemon running; without it badge = red `no daemon` |
+| **FIPS** | `fips` daemon native API — socket resolved like the daemon's own: `PDA_FIPS_SOCK`, else `/run/fips/api.sock`, else `$XDG_RUNTIME_DIR/fips/api.sock` | Daemon running; without it badge = red `no daemon`. System install: `sudo tools/fips_system_install.sh`; IDE sandbox: `tools/fips_user_start.sh` |
 
 When no carrier can send: `no carrier up - kept locally (BIT no link, FIPS no daemon, NSTR no relay)`.
 
@@ -190,6 +190,8 @@ Madeira: 166 places, 25 KB. Whole planet: ~30k places, 4.5 MB.
 | `tools/fips_mock.py` | mock fips daemon for testing |
 | `tools/fips_peer.py` | real peer on a live fips daemon (native datagram API) |
 | `tools/fips_live_test.sh` | end-to-end FIPS check against two local `fips` daemons (not the mock) |
+| `tools/fips_system_install.sh` | system install of the `fips` daemon (root, host/Pi): vendor install + PDA config + `fips` group + public test mesh |
+| `tools/fips_user_start.sh` | user-level `fips` daemon for the IDE sandbox (its `/run` is not the host's) |
 | `tools/make_screenshots.py` | regenerate docs/screenshots/ |
 | `tools/gen_fonts.sh` | regenerate bitmap fonts (Share Tech Mono, VT323, DSEG7) |
 | `tools/fix_fallback.py` | wire a fallback font into a generated font (Polish coverage) |

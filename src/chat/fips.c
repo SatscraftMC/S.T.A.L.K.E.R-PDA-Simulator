@@ -663,11 +663,30 @@ int chat_fips_peer_count(void)
     return n;
 }
 
+/* The paths resolve_paths() settled on - Settings > F.I.P.S shows these,
+   so the page can never claim /run/fips while the worker stats somewhere
+   else. Read-only from here: register resolves before the worker exists. */
+const char * chat_fips_api_path(void)
+{
+    return s_fips.api_sock;
+}
+
+const char * chat_fips_ctl_path(void)
+{
+    return s_fips.ctl_sock;
+}
+
+int chat_fips_port(void)
+{
+    return s_fips.port;
+}
+
 void chat_fips_register(void)
 {
     memset(&s_fips, 0, sizeof(s_fips));
     s_fips.port = getenv("PDA_FIPS_PORT") ? atoi(getenv("PDA_FIPS_PORT")) : FIPS_DEFAULT_PORT;
     if(s_fips.port <= 0) s_fips.port = FIPS_DEFAULT_PORT;
+    resolve_paths();            /* before the worker thread exists */
 
     s_tr.tag = "FIPS";
     s_tr.label = "FIPS mesh";

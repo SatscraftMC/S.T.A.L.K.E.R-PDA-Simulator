@@ -7,11 +7,20 @@
 #
 # Daemons (when this script starts them) live under /tmp/opencode/fipsd/{a,b}.
 # Re-run safely: leftover daemons are reused if their control sockets answer.
+# Test ports are 2131/2132 - 2121 belongs to the system daemon
+# (tools/fips_system_install.sh) and 2133 to the dev daemon
+# (tools/fips_user_start.sh); everything shares one network namespace.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${FIPS_TEST_DIR:-/tmp/opencode/fipsd}"
-BIN_DIR="${FIPS_BIN_DIR:-$WORK/fips-0.5.3-linux-x86_64}"
+# the project dist first (survives a wiped /tmp), then the scratch copy
+if [[ -z "${FIPS_BIN_DIR:-}" ]]; then
+    for d in "$ROOT/../fips-dist"/fips-*-linux-* "$WORK"/fips-*-linux-*; do
+        if [[ -x "$d/fips" ]]; then BIN_DIR="$d"; break; fi
+    done
+fi
+BIN_DIR="${FIPS_BIN_DIR:-${BIN_DIR:-}}"
 FIPS_BIN="${FIPS_BIN:-$BIN_DIR/fips}"
 FIPSC="${FIPSCTL_BIN:-$BIN_DIR/fipsctl}"
 APP="${PDA_TEST_BUILD:-$ROOT/build/pda}"
@@ -31,7 +40,7 @@ mkdir -p "$WORK/a" "$WORK/b" "$LOGDIR"
 
 # --- identity + config (once) ------------------------------------------------
 gen_node() {
-  local dir=$1 port=$2 peer_npub=$3
+  local dir=$1 port=$2 peer_npub=$3 peer_port=$4
   if [[ ! -f "$dir/fips.key" ]]; then
     "$FIPSC" keygen -d "$dir" -f >/dev/null
   fi
@@ -58,7 +67,7 @@ peers:
   - npub: "$peer_npub"
     addresses:
       - transport: udp
-        addr: "127.0.0.1:$( [[ $port == 2121 ]] && echo 2122 || echo 2121 )"
+        addr: "127.0.0.1:$peer_port"
     connect_policy: auto_connect
 EOF
   echo "$npub"
@@ -68,11 +77,11 @@ alive() {
   "$FIPSC" -s "$1" show status >/dev/null 2>&1
 }
 
-A_NPUB=$(gen_node "$WORK/a" 2121 "$B_NPUB")
-B_NPUB=$(gen_node "$WORK/b" 2122 "$A_NPUB")
+A_NPUB=$(gen_node "$WORK/a" 2131 "$B_NPUB" 2132)
+B_NPUB=$(gen_node "$WORK/b" 2132 "$A_NPUB" 2131)
 # rewrite peer npubs now that both keys exist on first run
-gen_node "$WORK/a" 2121 "$B_NPUB" >/dev/null
-gen_node "$WORK/b" 2122 "$A_NPUB" >/dev/null
+gen_node "$WORK/a" 2131 "$B_NPUB" 2132 >/dev/null
+gen_node "$WORK/b" 2132 "$A_NPUB" 2131 >/dev/null
 
 if ! alive "$WORK/a/control.sock"; then
   RUST_LOG=info "$FIPS_BIN" -c "$WORK/a/fips.yaml" >"$WORK/a.log" 2>&1 &

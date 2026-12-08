@@ -623,14 +623,13 @@ static void page_fips(void)
     char buf[160];
 
     section(g_ui.content, "F.I.P.S - MESH");
-    snprintf(buf, sizeof(buf), "%s", getenv("PDA_FIPS_SOCK") ? getenv("PDA_FIPS_SOCK")
-                                                              : "/run/fips/api.sock");
+    /* the resolved paths, not a hardcoded /run/fips guess: env wins, then
+       the /run/fips -> $XDG_RUNTIME_DIR/fips chain (fips.c resolve_paths) */
+    snprintf(buf, sizeof(buf), "%s", chat_fips_api_path());
     live_row(g_ui.content, "API socket", "fips_api", buf, PDA_MSG_TEXT);
-    snprintf(buf, sizeof(buf), "%s", getenv("PDA_FIPS_CTL") ? getenv("PDA_FIPS_CTL")
-                                                              : "/run/fips/control.sock");
+    snprintf(buf, sizeof(buf), "%s", chat_fips_ctl_path());
     live_row(g_ui.content, "Control", "fips_ctl", buf, PDA_MSG_TEXT);
-    snprintf(buf, sizeof(buf), "%s", getenv("PDA_FIPS_PORT") ? getenv("PDA_FIPS_PORT")
-                                                             : "4600");
+    snprintf(buf, sizeof(buf), "%d", chat_fips_port());
     live_row(g_ui.content, "FSP port", "fips_port", buf, PDA_MSG_TEXT);
     live_row(g_ui.content, "Mode", "fips_mode", "leaf only", PDA_MSG_TEXT);
 

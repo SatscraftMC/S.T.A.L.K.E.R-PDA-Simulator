@@ -135,6 +135,12 @@ void chat_set_room(const char * room);
 /* how many peers the fips daemon knows about */
 int chat_fips_peer_count(void);
 
+/* the socket paths / FSP port the fips carrier resolved to (env or the
+   /run/fips -> $XDG_RUNTIME_DIR/fips chain) - Settings > F.I.P.S shows them */
+const char * chat_fips_api_path(void);
+const char * chat_fips_ctl_path(void);
+int chat_fips_port(void);
+
 /* The devices the mesh has been heard from - the nodes of the mesh map.
    A peer that has been quiet for a few minutes is gone. */
 #define CHAT_PEER_MAX 12
