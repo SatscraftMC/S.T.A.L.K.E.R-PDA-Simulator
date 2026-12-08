@@ -101,7 +101,12 @@ node:
   rendezvous:
     nostr:
       enabled: true           # tier 2: resolve configured peers + publish advert
-      # policy defaults to configured_only; advertise defaults to true
+      policy: open            # sweep every advert in OUR namespace (auto-link devices)
+      app: "stalker-pda.v1"   # private namespace: others' default-namespace nodes
+                              # reject our protocol tag and vice versa; plaintext
+                              # in the advert (scoping, not a secret - peers.allow
+                              # is the bouncer)
+      # advertise defaults to true
 dns:
   enabled: true               # stock: <npub>.fips on ::1:5354 (fips-dns.service)
 tun:
