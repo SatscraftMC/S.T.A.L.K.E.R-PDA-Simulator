@@ -1,6 +1,6 @@
 # S.T.A.L.K.E.R PDA Simulator
 
-**v0.9.7-alpha**
+**v0.10.0-alpha**
 
 A handheld communicator in the spirit of the STALKER PDA: an offline map, a group chat that works over the local mesh, the FIPS mesh and the internet, contacts and a Lightning wallet.
 
@@ -188,6 +188,8 @@ Madeira: 166 places, 25 KB. Whole planet: ~30k places, 4.5 MB.
 | `tools/wsclient.py` | stdlib WebSocket client the test peers, the screenshots and the live check speak |
 | `tools/bitchat_bridge.py` | bridge local mesh ↔ real bitchat node |
 | `tools/fips_mock.py` | mock fips daemon for testing |
+| `tools/fips_peer.py` | real peer on a live fips daemon (native datagram API) |
+| `tools/fips_live_test.sh` | end-to-end FIPS check against two local `fips` daemons (not the mock) |
 | `tools/make_screenshots.py` | regenerate docs/screenshots/ |
 | `tools/gen_fonts.sh` | regenerate bitmap fonts (Share Tech Mono, VT323, DSEG7) |
 | `tools/fix_fallback.py` | wire a fallback font into a generated font (Polish coverage) |

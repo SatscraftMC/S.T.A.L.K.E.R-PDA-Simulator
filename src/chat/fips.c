@@ -283,7 +283,6 @@ static int extract_peers(const char * reply, char out[][96], int max)
             p++;
         }
         size_t len = (size_t)(p - start);
-        if(len >= 96) len = 95;
         char obj[1024];
         if(len >= sizeof(obj)) len = sizeof(obj) - 1;
         memcpy(obj, start, len);
@@ -429,11 +428,15 @@ static void refresh_peers(void)
 
     static char reply[32768];
     if(control_query(s_fips.ctl_sock, "{\"command\":\"show_peers\"}\n",
-                     reply, sizeof(reply)) != 0)
+                     reply, sizeof(reply)) != 0) {
+        if(getenv("PDA_DEBUG")) fprintf(stderr, "[fips] control_query failed ctl=%s\n", s_fips.ctl_sock);
         return;
+    }
+    if(getenv("PDA_DEBUG")) fprintf(stderr, "[fips] control_query ok len=%zu ctl=%s\n", strlen(reply), s_fips.ctl_sock);
 
     char npubs[FIPS_MAX_PEERS][96];
     int n = extract_peers(reply, npubs, FIPS_MAX_PEERS);
+    if(getenv("PDA_DEBUG")) fprintf(stderr, "[fips] extract_peers n=%d\n", n);
     pthread_mutex_lock(&s_fips.lock);
     s_fips.peer_count = n;
     pthread_mutex_unlock(&s_fips.lock);
@@ -460,6 +463,7 @@ static void refresh_peers(void)
                  peer, s_fips.port);
         char reply2[1024];
         int fd = fips_setup(s_fips.api_sock, cmd, reply2, sizeof(reply2));
+        if(getenv("PDA_DEBUG")) fprintf(stderr, "[fips] connect %.20s… fd=%d reply=%.80s\n", peer, fd, reply2);
         if(fd < 0) continue;
         if(!flow_add(fd, peer, s_fips.port, 1200)) close(fd);
     }
