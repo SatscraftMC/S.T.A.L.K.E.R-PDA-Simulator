@@ -506,9 +506,20 @@ static void * fips_worker(void * arg)
     (void)arg;
     resolve_paths();
 
+    /* A missing socket and an unreadable one are different fixes (install
+       the daemon vs join the fips group), but both read "no daemon" in the
+       status - so PDA_DEBUG logs the errno, once per distinct failure, not
+       every 3 s */
+    int last_stat_errno = 0;
+
     while(!s_fips.stop) {
         struct stat st;
         if(stat(s_fips.api_sock, &st) != 0) {
+            int err = errno;
+            if(getenv("PDA_DEBUG") && err != last_stat_errno)
+                fprintf(stderr, "[fips] no daemon: %s (%s)\n",
+                        s_fips.api_sock, strerror(err));
+            last_stat_errno = err;
             pthread_mutex_lock(&s_fips.lock);
             snprintf(s_tr.status, sizeof(s_tr.status), "no daemon");
             pthread_mutex_unlock(&s_fips.lock);
@@ -516,15 +527,19 @@ static void * fips_worker(void * arg)
             sleep(3);
             continue;
         }
+        last_stat_errno = 0;
 
         /* (re)open the listener */
         if(s_fips.listener < 0) {
             char cmd[128];
             snprintf(cmd, sizeof(cmd),
                      "{\"command\":\"listen\",\"params\":{\"local_port\":%d}}\n", s_fips.port);
-            char reply[1024];
+            char reply[1024] = {0};   /* fips_setup writes it only on a reply */
             int fd = fips_setup(s_fips.api_sock, cmd, reply, sizeof(reply));
             if(fd < 0) {
+                if(getenv("PDA_DEBUG"))
+                    fprintf(stderr, "[fips] listen failed: %s\n",
+                            reply[0] ? reply : strerror(errno));
                 pthread_mutex_lock(&s_fips.lock);
                 snprintf(s_tr.status, sizeof(s_tr.status), "daemon busy");
                 pthread_mutex_unlock(&s_fips.lock);
