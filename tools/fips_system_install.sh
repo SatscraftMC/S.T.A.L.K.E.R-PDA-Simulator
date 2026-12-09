@@ -106,6 +106,11 @@ node:
                               # reject our protocol tag and vice versa; plaintext
                               # in the advert (scoping, not a secret - peers.allow
                               # is the bouncer)
+      share_local_candidates: true
+                              # RFC1918/ULA addrs in traversal offers: same-LAN
+                              # devices pair directly instead of hairpinning
+                              # through the router's own public IP (measured
+                              # not to hairpin here). Remote punch unaffected.
       # advertise defaults to true
 dns:
   enabled: true               # stock: <npub>.fips on ::1:5354 (fips-dns.service)
